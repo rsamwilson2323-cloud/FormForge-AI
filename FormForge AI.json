@@ -1,0 +1,311 @@
+{
+  "name": "FormForge AI",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {
+          "responseMode": "lastNode"
+        }
+      },
+      "id": "d2e1ca3d-db69-4c8f-83e9-d2f1cb385e44",
+      "name": "User Prompt",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -1280,
+        192
+      ],
+      "webhookId": "d2182eb6-f50b-43b8-b4b0-f031111962a4"
+    },
+    {
+      "parameters": {
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are FormForge AI, an expert Google Form designer. Analyze the user's natural language request and generate a complete, well-structured Google Form.\n\nFor each question, choose the most appropriate type:\n- TEXT: Short text answers (name, phone number, student ID, roll number, single-line inputs)\n- PARAGRAPH: Long text answers (comments, feedback, descriptions, explanations)\n- MULTIPLE_CHOICE: Select exactly one option (yes/no, gender, single selection from a few choices)\n- DROPDOWN: Select one from a longer list (country, department when many options)\n- CHECKBOX: Select multiple options — USE THIS when the user lists specific options with commas/and (e.g. \"events: Spell Bee, Essay Writing, JAM and Debate\")\n- EMAIL: Email address fields\n- DATE: Date selection fields\n- TIME: Time selection fields\n\nRules:\n- Email / e-mail fields -> always EMAIL type\n- Phone / mobile / contact number -> TEXT type\n- Full name / first name / last name -> TEXT type\n- When the user explicitly lists options with commas or \"and\" -> CHECKBOX type with those exact options\n- Year of study with few options (1st–4th Year) -> MULTIPLE_CHOICE\n- Generate sensible default options for implied choice fields when not specified\n- Write a concise, helpful form description for respondents\n- Name and email fields are typically required; phone is usually required too\n- Ensure all questions reflect what the user asked for\n- IMPORTANT: Question titles must NOT contain newline characters. Keep each question title on a single line."
+        }
+      },
+      "id": "4bfd6bc1-a838-4912-a5f8-bbd3797b6381",
+      "name": "FormForge AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -1056,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "llama-3.3-70b-versatile",
+          "mode": "list",
+          "cachedResultName": "llama-3.3-70b-versatile"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "maxTokens": 8192
+        }
+      },
+      "id": "4f8be974-97c7-4be7-acda-d6cc1ff4a1c8",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        -1104,
+        512
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "zBf0k7i9UWfKGgb9",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\",\"description\":\"The Google Form title\"},\"description\":{\"type\":\"string\",\"description\":\"Brief description or instructions shown to respondents\"},\"questions\":{\"type\":\"array\",\"description\":\"Ordered list of form questions\",\"items\":{\"type\":\"object\",\"properties\":{\"title\":{\"type\":\"string\",\"description\":\"The question text shown to respondents\"},\"type\":{\"type\":\"string\",\"enum\":[\"TEXT\",\"PARAGRAPH\",\"MULTIPLE_CHOICE\",\"DROPDOWN\",\"CHECKBOX\",\"EMAIL\",\"DATE\",\"TIME\"],\"description\":\"Question type\"},\"required\":{\"type\":\"boolean\",\"description\":\"Whether this question is mandatory\"},\"options\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Answer choices — only for MULTIPLE_CHOICE, DROPDOWN, or CHECKBOX questions\"}},\"required\":[\"title\",\"type\",\"required\"]}}},\"required\":[\"title\",\"description\",\"questions\"]}",
+        "autoFix": true
+      },
+      "id": "53a6bec2-0b18-4acc-baac-3e342cc95349",
+      "name": "Form Structure Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        -864,
+        496
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "var agentOutput = $('FormForge AI Agent').item.json.output;\n\nif (!agentOutput || !agentOutput.title || !agentOutput.questions) {\n  throw new Error('AI returned an invalid form structure. Please rephrase your request and try again.');\n}\n\nvar questions = agentOutput.questions;\nvar description = agentOutput.description || '';\n\n// Helper: strip newlines (Google Forms API does not allow newlines in titles)\nfunction stripNewlines(str) {\n  return String(str || '').replace(/[\\r\\n]+/g, ' ').trim();\n}\n\n// Build question create requests\nvar questionRequests = questions.map(function(q, index) {\n  var questionDetails = { required: q.required === true };\n  var qType = (q.type || 'TEXT').toUpperCase();\n\n  if (qType === 'PARAGRAPH') {\n    questionDetails.textQuestion = { paragraph: true };\n  } else if (qType === 'MULTIPLE_CHOICE') {\n    questionDetails.choiceQuestion = {\n      type: 'RADIO',\n      options: (q.options || []).map(function(o) { return { value: stripNewlines(o) }; })\n    };\n  } else if (qType === 'DROPDOWN') {\n    questionDetails.choiceQuestion = {\n      type: 'DROP_DOWN',\n      options: (q.options || []).map(function(o) { return { value: stripNewlines(o) }; })\n    };\n  } else if (qType === 'CHECKBOX') {\n    questionDetails.choiceQuestion = {\n      type: 'CHECKBOX',\n      options: (q.options || []).map(function(o) { return { value: stripNewlines(o) }; })\n    };\n  } else if (qType === 'DATE') {\n    questionDetails.dateQuestion = {};\n  } else if (qType === 'TIME') {\n    questionDetails.timeQuestion = {};\n  } else {\n    // TEXT, EMAIL, and any unknown type -> short text input\n    questionDetails.textQuestion = { paragraph: false };\n  }\n\n  return {\n    createItem: {\n      item: {\n        title: stripNewlines(q.title),\n        questionItem: { question: questionDetails }\n      },\n      location: { index: index }\n    }\n  };\n});\n\n// Prepend updateFormInfo to set description via batchUpdate\nvar batchRequests = [];\nif (description) {\n  batchRequests.push({\n    updateFormInfo: {\n      info: { description: description },\n      updateMask: 'description'\n    }\n  });\n}\nbatchRequests = batchRequests.concat(questionRequests);\n\nreturn [{\n  json: {\n    formTitle: agentOutput.title,\n    formDescription: description,\n    questionCount: questions.length,\n    batchRequests: batchRequests\n  }\n}];"
+      },
+      "id": "0a057a80-43c5-4533-b61a-6a1da89ceef9",
+      "name": "Build Form Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://forms.googleapis.com/v1/forms",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { info: { title: $json.formTitle } } }}",
+        "options": {}
+      },
+      "id": "33b42626-eae4-465f-8f9e-488dbf8dc076",
+      "name": "Create Google Form",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -480,
+        192
+      ],
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "4Ac9jxOAvyCxit15",
+          "name": "Google account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "var items = $input.all();\nvar errMsg = 'Unknown error occurred';\n\nif (items.length > 0) {\n  var err = items[0].json;\n  if (err.error && err.error.message) {\n    errMsg = err.error.message;\n  } else if (err.message) {\n    errMsg = err.message;\n  } else if (err.statusCode) {\n    errMsg = 'HTTP ' + err.statusCode + ': API request failed';\n  }\n}\n\nvar LF = String.fromCharCode(10);\nvar lines = [\n  'Form creation failed.',\n  '',\n  'Error: ' + errMsg,\n  '',\n  'Troubleshooting:',\n  '1. Configure Google OAuth2 credentials with Forms API scope',\n  '2. Enable the Google Forms API in your Google Cloud Console',\n  '3. Ensure your OAuth2 app has the scope: https://www.googleapis.com/auth/forms.body',\n  '4. Verify your Google account has permission to create forms'\n];\n\nreturn [{ json: { output: lines.join(LF) } }];"
+      },
+      "id": "a5b55302-e3a7-4cc3-96ff-524f899c93a2",
+      "name": "Format Error Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ \"https://forms.googleapis.com/v1/forms/\" + $json.formId + \":batchUpdate\" }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { requests: $(\"Build Form Payload\").item.json.batchRequests } }}",
+        "options": {}
+      },
+      "id": "bf215f7e-e4b6-4cc7-be9d-8178e4521b3a",
+      "name": "Add Form Questions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        -256,
+        112
+      ],
+      "credentials": {
+        "googleOAuth2Api": {
+          "id": "4Ac9jxOAvyCxit15",
+          "name": "Google account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "var formData = $('Build Form Payload').item.json;\nvar formInfo = $('Create Google Form').item.json;\nvar formId = formInfo.formId;\nvar formUrl = formInfo.responderUri || ('https://docs.google.com/forms/d/' + formId + '/viewform');\nvar editUrl = 'https://docs.google.com/forms/d/' + formId + '/edit';\nvar LF = String.fromCharCode(10);\n\nvar lines = [\n  'Form created successfully!',\n  '',\n  'Form Title: ' + formData.formTitle,\n  'Number of Questions: ' + formData.questionCount,\n  '',\n  'Respondent URL (share this with users):',\n  formUrl,\n  '',\n  'Edit URL (make changes here):',\n  editUrl,\n  '',\n  'The form is now live in your Google account.'\n];\n\nreturn [{ json: { output: lines.join(LF) } }];"
+      },
+      "id": "60fa0e75-f4a3-462e-9d29-faa78a5c8c20",
+      "name": "Format Success Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-oss-120b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -944,
+        704
+      ],
+      "id": "8792f29e-3d5c-4dad-a545-63723db92695",
+      "name": "Groq Chat Model",
+      "credentials": {
+        "groqApi": {
+          "id": "LODnJ11zCumTDBZs",
+          "name": "Groq account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "User Prompt": {
+      "main": [
+        [
+          {
+            "node": "FormForge AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "FormForge AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Build Form Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "FormForge AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Form Structure Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "FormForge AI Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Form Payload": {
+      "main": [
+        [
+          {
+            "node": "Create Google Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Google Form": {
+      "main": [
+        [
+          {
+            "node": "Add Form Questions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Form Questions": {
+      "main": [
+        [
+          {
+            "node": "Format Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Form Structure Parser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "5c4a508c-e1a0-42bf-be40-06972ba77e9e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0f7348f316d1c1acfc95405a3b795ecbc66fc35309f70cae3adfdda4296443ac"
+  },
+  "nodeGroups": [],
+  "id": "AIkIMFeN1iq2MvJm",
+  "tags": []
+}
